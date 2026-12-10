@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 #include <map>
+#include <cmath>
 
 #include "anchor.h"
 #include "ast.h"
@@ -242,6 +243,8 @@ void ByteChunk::TranslateReferences(ByteChunk& destination,
 
 	// List of references that need to be included in the substring:
 	vector<Reference> needed_refs = GetReferencesInRange(start, len);
+	vector<MathReference> needed_mathrefs = GetMathReferencesInRange(start, len);
+	vector<BoundedReference> needed_boundedrefs = GetBoundedReferencesInRange(start, len);
 
 	// Map of translated anchors:
 	typedef map<Anchor*, Anchor*> trans_map;
@@ -318,6 +321,65 @@ void ByteChunk::TranslateReferences(ByteChunk& destination,
 		// Add the reference
 		destination.AddReference(r.location + start - offset, r.offset, r.length, r.target);
 	}
+	
+	for(vector<MathReference>::const_iterator it = needed_mathrefs.begin();
+		it != needed_mathrefs.end(); ++it)
+	{
+		MathReference r(*it);
+
+		// No anchor-shifting logic needed for MathReferences... I think
+		// (each side of the operation is evaluated on its own, then int'd and added, so...)
+		// TODO: is this true or do we have problems
+		
+		// the offset of the reference within the specified range
+		r.location -= start;
+
+		// the positions of the first and last bytes of the reference
+		int refstart = r.location + r.offset;
+		int refend = r.location + r.offset + r.length - 1;
+
+		// If part of the reference falls outside the range, we need to adjust its bounds
+		if(refstart < 0 || refend >= (signed)len)
+		{
+			// how many bytes were cut off at the beginning?
+			r.offset = -(std::min(r.location, 0));
+			// how many bytes were cut off at the end?
+			int overflow = std::max(0, refend - (signed)(len - 1));
+			// how many total bytes of the reference are left?
+			r.length = std::min(r.length, r.length - r.offset - overflow);
+		}
+
+		// Add the reference
+		destination.AddMathReference(r.location + start - offset, r.offset, r.length, r.line, r.left, r.right, r.op);
+	}
+
+	// oh boy more copy+paste
+	for(vector<BoundedReference>::const_iterator it = needed_boundedrefs.begin();
+		it != needed_boundedrefs.end(); ++it)
+	{
+		BoundedReference r(*it);
+		
+		// the offset of the reference within the specified range
+		r.location -= start;
+
+		// the positions of the first and last bytes of the reference
+		int refstart = r.location + r.offset;
+		int refend = r.location + r.offset + r.length - 1;
+
+		// If part of the reference falls outside the range, we need to adjust its bounds
+		if(refstart < 0 || refend >= (signed)len)
+		{
+			// how many bytes were cut off at the beginning?
+			r.offset = -(std::min(r.location, 0));
+			// how many bytes were cut off at the end?
+			int overflow = std::max(0, refend - (signed)(len - 1));
+			// how many total bytes of the reference are left?
+			r.length = std::min(r.length, r.length - r.offset - overflow);
+		}
+
+		// Add the reference
+		destination.AddBoundedReference(r.location + start - offset, r.offset, r.length, r.line, r.start, r.chunk, r.mode);
+	}
 }
 
 
@@ -340,6 +402,18 @@ void ByteChunk::AddReference(unsigned int location, int offset, int length, Anch
 	r.offset = offset;
 	r.length = length;
 	refs.push_back(r);
+}
+
+void ByteChunk::AddMathReference(unsigned int location, int offset, int length, int line, ByteChunk* left, ByteChunk* right, MathExpr::MathOp op)
+{
+    MathReference r(location, offset, length, line, left, right, op);
+    mathrefs.push_back(r);
+}
+
+void ByteChunk::AddBoundedReference(unsigned int location, int offset, int length, int line, int start, ByteChunk* chunk, BoundedExpr::AssertionMode mode)
+{
+    BoundedReference r(location, offset, length, line, start, chunk, mode);
+    boundedrefs.push_back(r);
 }
 
 //
@@ -397,6 +471,38 @@ vector<ByteChunk::Reference> ByteChunk::GetReferencesInRange(unsigned int start,
 	return results;
 }
 
+vector<ByteChunk::MathReference> ByteChunk::GetMathReferencesInRange(unsigned int start, unsigned int size) const
+{
+    vector <MathReference> results;
+    if(size == 0)
+        return results;
+
+    vector<MathReference>::const_iterator it;
+    for(it = mathrefs.begin(); it != mathrefs.end(); ++it) {
+		int refstart = it->location + it->offset;
+		int refend = it->location + it->offset + it->length - 1;
+		if(refstart < (signed)(start + size) && refend >= (signed)start)
+			results.push_back(*it);
+	}
+	return results;
+}
+
+vector<ByteChunk::BoundedReference> ByteChunk::GetBoundedReferencesInRange(unsigned int start, unsigned int size) const
+{
+    vector <BoundedReference> results;
+    if(size == 0)
+        return results;
+
+    vector<BoundedReference>::const_iterator it;
+    for(it = boundedrefs.begin(); it != boundedrefs.end(); ++it) {
+		int refstart = it->location + it->offset;
+		int refend = it->location + it->offset + it->length - 1;
+		if(refstart < (signed)(start + size) && refend >= (signed)start)
+			results.push_back(*it);
+	}
+	return results;
+}
+
 
 //
 // Sets a base address for the anchors contained in the string, and updates
@@ -417,7 +523,7 @@ void ByteChunk::SetBaseAddress(unsigned int adr)
 
 
 //
-// Writes the final addresses of all label references into the chunk.
+// Writes the final addresses of all references into the chunk.
 // Do not call until all label addresses have been computed. :-)
 //
 void ByteChunk::ResolveReferences()
@@ -438,6 +544,128 @@ void ByteChunk::ResolveReferences()
 	catch(...)
 	{
 		throw Exception("Oopsie");
+	}
+	
+	for(unsigned int i = 0; i < mathrefs.size(); ++i) {
+	    try {
+            // Get the target addresses/vals
+            // Math is done in unsigned 32-bits, except where it needs to be cast to signed
+            unsigned int leftval;
+            unsigned int rightval;
+            String* chunk;
+            chunk = mathrefs[i].left;
+            chunk->ResolveReferences();
+            leftval = chunk->ReadLong(0);
+            chunk = mathrefs[i].right;
+            chunk->ResolveReferences();
+            rightval = chunk->ReadLong(0);
+            
+            unsigned int val;
+            static_assert((-2 >> 1) == -1); // Make sure our compiler does signed right shift as arithmetic right shift (would be unusual not to)
+            switch (mathrefs[i].op) {
+                case (MathExpr::add):
+                    val = leftval + rightval;
+                    break;
+                case (MathExpr::sub):
+                    val = leftval - rightval;
+                    break;
+                case (MathExpr::mul):
+                    val = leftval * rightval;
+                    break;
+                case (MathExpr::div):
+                    if (rightval == 0) throw Exception("Attempted zero-division");
+                    if (leftval == 0x80000000 && rightval == 0xFFFFFFFF) throw Exception("Division overflows a 32-bit integer");
+                    val = (signed)leftval / (signed)rightval;
+                    break;
+                case (MathExpr::exp):
+                    val = pow((signed)leftval, (signed)rightval);
+                    break;
+                case (MathExpr::mod):
+                    if (rightval == 0) throw Exception("Attempted zero-modulo");
+                    if (leftval == 0x80000000 && rightval == 0xFFFFFFFF) throw Exception("Modulo overflows a 32-bit integer");
+                    val = (signed)leftval % (signed)rightval;
+                    break;
+                case (MathExpr::band):
+                    val = leftval & rightval;
+                    break;
+                case (MathExpr::bor):
+                    val = leftval | rightval;
+                    break;
+                case (MathExpr::bxor):
+                    val = leftval ^ rightval;
+                    break;
+                case (MathExpr::bnot):
+                    val = ~leftval;
+                    break;
+                case (MathExpr::lsh):
+                    if (rightval >= 32) throw Exception("Cannot left-shift by a value 32 or greater");
+                    val = leftval << rightval;
+                    break;
+                case (MathExpr::rsh):
+                    if (rightval >= 32) throw Exception("Cannot right-shift by a value 32 or greater");
+                    val = (signed)leftval >> (signed)rightval;
+                    break;
+                default:
+                    throw Exception("Invalid math operator");
+            }
+            
+      		// Write it to the reference location
+      		int loc = mathrefs[i].location;
+      		int offset = mathrefs[i].offset;
+      		int count = mathrefs[i].length;
+    
+            for(int j = offset; j < offset + count; ++j)
+    			bytes.at(loc + j) = (val >> (j*8)) & 255;
+		}
+		catch (Exception& exc) {
+		    stringstream ss;
+			ss << "Math error on line " << mathrefs[i].line << ": " << exc.GetMessage();
+			throw Exception(ss.str());
+		}
+	}
+
+	for(unsigned int i = 0; i < boundedrefs.size(); ++i) {
+	    try {
+            int loc = boundedrefs[i].location;
+      		int offset = boundedrefs[i].offset;
+      		int count = boundedrefs[i].length;
+            unsigned int start = boundedrefs[i].start;
+        
+    		String* chunk = boundedrefs[i].chunk;
+    		chunk->ResolveReferences();
+
+            unsigned char sign = 0; // compiler raises an eyebrow at me if it's in assert_signed case
+    		switch(boundedrefs[i].mode) {
+    		    case (BoundedExpr::none):
+    				// No assertion
+    				break;
+    			case (BoundedExpr::assert_signed):
+    				// Assert the truncated bytes are either 0x00 or 0xFF
+    				// and match the sign bit of the non-truncated data
+    				for(unsigned int j = start+count-1; j < chunk->GetSize(); ++j) {
+    				    if (j == start+count-1) { 
+    						sign = chunk->bytes.at(j) & 0x80 ? 0xFF : 0x00;
+    						continue;
+    					}
+    					if (chunk->bytes.at(j) != sign) throw Exception("Out-of-bounds signed assertion");
+    				}
+    				break;
+    			case (BoundedExpr::assert_unsigned):
+    			    // Assert the truncated bytes are all zero
+    				for(unsigned int j = start+count; j < chunk->GetSize(); ++j)
+    				    if (chunk->bytes.at(j) != 0) throw Exception("Out-of-bounds unsigned assertion");
+    				break;
+    		}
+    
+    		unsigned int val = chunk->ReadLong(start);
+    		for(int j = offset; j < offset + count; ++j)
+    		    bytes.at(loc + j) = (val >> (j*8)) & 255;
+    	}
+        catch (Exception& exc) {
+		    stringstream ss;
+			ss << "Assertion error on line " << boundedrefs[i].line << ": " << exc.GetMessage();
+			throw Exception(ss.str());
+		}
 	}
 }
 

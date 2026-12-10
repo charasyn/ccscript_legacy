@@ -39,3 +39,6 @@ hack_shoptest.ccs
 
 // insertbin test
 insertbinexpr.ccs
+
+// math test
+math.ccs

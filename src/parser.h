@@ -17,6 +17,7 @@ class CountExpr;
 class CommandDef;
 class ConstDef;
 class VarDef;
+class MathExpr;
 
 /*
  * A simple recursive descent parser based on ccscript's LL(2) grammar.
@@ -45,10 +46,17 @@ private:
 	Program* program();
 	Statement* statement();
 	Expression* expression();
+	Expression* band();
+	Expression* bxor();
+	Expression* bor();
+	Expression* shift();
+	Expression* term();
+	Expression* factor();
+	Expression* exponent();
+	Expression* unary();
 	Expression* primaryexpr();
 	Expression* boundedexpr();
 	Expression* insertbinexpr();
-	Expression* factor();
 	IfExpr* ifexpr();
 	MenuExpr* menuexpr();
 	CountExpr* countexpr();

@@ -34,6 +34,7 @@ typedef enum {
 	insertbinexpr,
 	romwritestmt,
 	countexpr,		// more duct tape! yay!
+	mathexpr,
 	ambiguousid,
 	errorexpr
 } nodetype;
@@ -678,6 +679,13 @@ public:
  */
 class BoundedExpr : public Expression
 {
+public:
+    enum AssertionMode {
+        none,
+        assert_signed,
+        assert_unsigned,
+    };
+    AssertionMode mode;
 private:
 	Expression* expr;
 	int size;
@@ -687,6 +695,7 @@ public:
 		this->size = max;
 		this->index = -1;
 		this->expr = NULL;
+		this->mode = AssertionMode::none;
 	}
 	void SetSize(int n) { size = n; }
 	void SetIndex(int n) { index = n; }
@@ -839,4 +848,43 @@ public:
 	void PreTypecheck(SymbolTable* root, bool atroot);
 	void Run(SymbolTable* scope, EvalContext& context);
 	std::string ToString(const std::string& indent = "", bool s = false) const;
+};
+
+class MathExpr : public Expression
+{
+public:
+    enum MathOp
+    {
+        add,  // Add
+        sub,  // Subtract
+        mul,  // Multiply
+        div,  // Divide
+        exp,  // Exponent
+        mod,  // Modulo
+        band, // Bitwise-AND
+        bor,  // Bitwise-OR
+        bxor, // Bitwise-XOR
+        bnot, // Bitwise-NOT
+        lsh,  // Left shift
+        rsh,  // Right shift
+    };
+    MathOp op;
+private:
+    Expression* left;
+    Expression* right;
+public:
+    MathExpr(int line, Expression* left, Expression* right, MathOp op, ErrorReceiver* e = NULL) : Expression(line, e) {
+        this->left = left;
+        this->right = right;
+        this->op = op;
+    }
+    ~MathExpr() {
+        delete left; delete right;
+    }
+    nodetype GetType() const { return mathexpr; }
+
+    // defined in ast.cpp
+    void PreTypecheck(SymbolTable* root, bool atroot);
+    Value Evaluate(SymbolTable* scope, EvalContext& context, bool asbool=false);
+    std::string ToString(const std::string& indent, bool s=false) const;
 };
