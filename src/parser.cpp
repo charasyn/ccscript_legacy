@@ -127,15 +127,15 @@ Statement* Parser::statement() {
 	// Always check for block statements first! Block statements
 	// have a weird property: they can be interpreted as expressions
 	// in the expression() production rule.
-	if(accept(leftbrace)) {
-		Block* b = new Block(last.line, error);
-		while(sym != rightbrace && sym != finished) {
-			b->Add(statement());
-		}
-		expect(rightbrace);
-		return b;
-	}
-	else if(accept(commandsym)) {
+	// if(accept(leftbrace)) {
+	// 	Block* b = new Block(last.line, error);
+	// 	while(sym != rightbrace && sym != finished) {
+	// 		b->Add(statement());
+	// 	}
+	// 	expect(rightbrace);
+	// 	return b;
+	// }
+	if(accept(commandsym)) {
 		return commanddef();
 	}
 	else if(accept(constsym)) {
@@ -314,14 +314,6 @@ Expression* Parser::expression()
 		}
 	}
 
-	// Block statements can be treated as expressiosn.
-	// But don't eat up the '{'! block-stmt wants it.
-	if(sym == leftbrace)
-	{
-		Block* b = dynamic_cast<Block*>(statement());
-		return new BlockExpr(last.line, b, error);
-	}
-
 	// Note that we don't 'accept()' the next symbol here because
 	// boundedexpr() needs it to figure out what kind of bounded
 	// expression to create.
@@ -332,7 +324,7 @@ Expression* Parser::expression()
 		return insertbinexpr();
 
 	int line = last.line;
-	Expression* exp1 = factor();
+	Expression* exp1 = band();
 	if(accept(andsym)) {
 		Expression* exp2 = expression();
 		return new AndExpr(line, exp1, exp2, error);
@@ -361,6 +353,9 @@ Expression* Parser::boundedexpr() {
 		ex->SetIndex(last.ival);
 		expect(rightbracket);
 	}
+	
+	if(accept(signedsym)) ex->mode = BoundedExpr::assert_signed;
+	else if(accept(unsignedsym)) ex->mode = BoundedExpr::assert_unsigned;
 
 	ex->SetExpr(expression());
 
@@ -434,34 +429,114 @@ CountExpr* Parser::setcountexpr() {
 	return new CountExpr(line, id, value, error);
 }
 
-
 /*
- *  fac := primary-expr
- *         | 'flag' primary-expr
- *		   | '(' expr ')'
- *		   | 'not' factor
+ * band := bxor ( ( '&' ) bxor )*
  */
-Expression* Parser::factor() {
-	if(accept(flagsym)) {
-		int line = last.line;
-		return new FlagExpr(line, primaryexpr(), error);
-	}
-
-	else if(accept(leftparen)) {
-		Expression* expr = expression();
-		expect(rightparen);
-		return expr;
-	}
-
-	// This goes in 'factor' because we want it to associate tightly
-	else if(accept(notsym)) {
-		return new NotExpr(last.line, factor(), error);
-	}
-
-	// Otherwise, expect a primary expression
-	return primaryexpr();
+Expression* Parser::band() {
+    Expression* expr = bxor();
+    while (accept(bandsym)) {
+        Expression* right = bxor();
+        expr = new MathExpr(last.line, expr, right, MathExpr::band, error);
+    }
+    return expr;
 }
 
+/*
+ * bxor := bor ( ( '^' ) bor )*
+ */
+Expression* Parser::bxor() {
+    Expression* expr = bor();
+    while (accept(bxorsym)) {
+        Expression* right = bor();
+        expr = new MathExpr(last.line, expr, right, MathExpr::bxor, error);
+    }
+    return expr;
+}
+
+/*
+ * bor := shift ( ( '|' ) shift )*
+ */
+Expression* Parser::bor() {
+    Expression* expr = shift();
+    while (accept(borsym)) {
+        Expression* right = bor();
+        expr = new MathExpr(last.line, expr, right, MathExpr::bor, error);
+    }
+    return expr;
+}
+
+/*
+ * shift := term ( ( '<<' | '>>' ) term )*
+ */
+Expression* Parser::shift() {
+    Expression* expr = term();
+    while (accept(lshsym) || accept(rshsym)) {
+        MathExpr::MathOp op = last.sym == lshsym ? MathExpr::lsh : MathExpr::rsh;
+        Expression* right = term();
+        expr = new MathExpr(last.line, expr, right, op, error);
+    }
+    return expr;
+}
+
+/*
+ * term := factor ( ( '-' | '+' ) factor )*
+ */
+Expression* Parser::term() {
+    Expression* expr = factor();
+    while (accept(addsym) || accept(subsym)) {
+        MathExpr::MathOp op = last.sym == addsym ? MathExpr::add : MathExpr::sub;
+        Expression* right = factor();
+        expr = new MathExpr(last.line, expr, right, op, error);
+    }
+    return expr;
+}
+
+/*
+ * factor := exponent ( ( '*' | '/' | '%' ) exponent )*
+ */
+Expression* Parser::factor() {
+    Expression* expr = exponent();
+    while (accept(mulsym) || accept(divsym) || accept(modsym)) {
+        MathExpr::MathOp op = last.sym == mulsym ? MathExpr::mul : last.sym == divsym ? MathExpr::div : MathExpr::mod;
+        Expression* right = exponent();
+        expr = new MathExpr(last.line, expr, right, op, error);
+    }
+    return expr;
+}
+
+/*
+ * exponent := unary ( ( '**' ) unary )*
+ */
+Expression* Parser::exponent() {
+    Expression* expr = unary();
+    while (accept(expsym)) {
+        Expression* right = unary();
+        expr = new MathExpr(last.line, expr, right, MathExpr::exp, error);
+    }
+    return expr;
+}
+
+/*
+ * unary :=  ( '~' ) unary
+ *           | 'not' unary
+ *           | 'flag' primary-expr
+ *           | primary-expr
+ */
+Expression* Parser::unary() {
+    if (accept(bnotsym)) {
+        Expression* expr = unary();
+        Expression* dummy = new IntLiteral(line, 0, error);
+        return new MathExpr(last.line, expr, dummy, MathExpr::bnot, error);
+    }
+    else if(accept(notsym)) {
+    	return new NotExpr(last.line, unary(), error);
+    }
+    else if(accept(flagsym)) {
+    	int line = last.line;
+    	return new FlagExpr(line, primaryexpr(), error);
+    }
+    return primaryexpr();
+}
 
 /*
  *  primary-expr :=
@@ -469,8 +544,25 @@ Expression* Parser::factor() {
  *         | STRING_LITERAL
  *		   | ident ['(' ( expr ( ',' expr )* )? ')']
  *         | count-expr
+ *         | block-expr
+ *         | '(' expr ')'
  */
-Expression* Parser::primaryexpr() {
+Expression* Parser::primaryexpr() {    
+    if(accept(leftparen)) {
+    	Expression* expr = expression();
+    	expect(rightparen);
+    	return expr;
+    }
+    
+   	if(accept(leftbrace)) {
+		Block* b = new Block(last.line, error);
+		while(sym != rightbrace && sym != finished) {
+			b->Add(statement());
+		}
+		expect(rightbrace);
+		return new BlockExpr(last.line, b, error);
+	}
+	
 	if(accept(countsym))
 		return countexpr();
 	if(accept(setcountsym))

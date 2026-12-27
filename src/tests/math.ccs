@@ -1,0 +1,71 @@
+///@name: Math Test
+///@desc: Test various aspects of compile-time math.
+///@expect: "[00 00 c0 00][01 00 c0 00][09 00 c0 00]"
+///         "[03 00 00 00][FF FF FF FF][01 00 00 00][FE FF FF FF][0c 00 00 00][04 00 00 00][09 00 00 00][04 00 00 00]"
+///         "[02 00 00 00][07 00 00 00][05 00 00 00][F6 FF FF FF][80 00 00 00][01 00 00 00]"
+///         "[02 00 00 00][04 00 00 00]"
+///         "[02 00 00 00][00 FF FF FF][FF FF FF FF]"
+///         "[03 00 00 00][03 00 00 00][04 00 00 00][3F 00 00 00][02 00 00 00]"
+///         "[F0 FF FF FF][00 00 00 00][FE FF FF FF][FF FF FF FF][00 00 00 80]"
+
+// Math on labels
+Lbl:
+Lbl
+Lbl+1
+{
+    _localLabel:
+    _localLabel + 1 
+}
+
+// Arithmetic operators
+1 + 2
+1 - 2 // subtract
+1 -2  // {1} {-2}
+3 * 4
+9 / 2
+3 ** 2
+10 % 6
+
+// Bitwise operators
+3 & 6
+3 | 6
+3 ^ 6
+~9
+1 << 7
+0xFF >> 7
+
+// Constants
+define CONST = 1
+CONST + CONST
+define MATHCONST = 1 + 1
+MATHCONST * 2
+
+// Macros
+command CommandWithMath(a, b) { a + b }
+CommandWithMath(1, 1)
+command TruncatedCommandWithMath(a, b) { byte 0 long { a + b } }
+long TruncatedCommandWithMath(0x7F7F7F7F, 0x80808080)
+byte[1] TruncatedCommandWithMath(0x7F7F7F7F, 0x80808080)
+byte[2] TruncatedCommandWithMath(0x7F7F7F7F, 0x80808080)
+byte[3] TruncatedCommandWithMath(0x7F7F7F7F, 0x80808080)
+byte[4] TruncatedCommandWithMath(0x7F7F7F7F, 0x80808080)
+
+// Chaining and operator precedence
+1 + 1 + 1
+1 + 1 * 2
+( 1 + 1 ) * 2
+0x30 | 0x0C | 0x03
+{ 1 2 3 4 } + 1
+
+// Signedness and overflow behaviour
+// we don't have a way to test that errors are thrown as expected
+// but things should behave as such:
+// zero div and zero mod are errors
+// shifting left or right by >= 32 are errors
+// div or mod with left value == 0x80000000 are errors
+// div or mod with right value == 0xFFFFFFFF are errors
+-1 * 16
+0xFFFFFFFF + 1
+-5 / 2
+-1 >> 1
+-1 << 31

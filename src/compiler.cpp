@@ -423,7 +423,14 @@ void Compiler::OutputModules()
 	// Next, resolve all references in every module and write it to the buffer
 	for(unsigned int i = 0; i < modules.size(); ++i) {
 		Module* m = modules[i];
-		m->ResolveReferences();
+		try {
+		    m->ResolveReferences();
+		}
+		catch (Exception& exc) {
+		    stringstream ss;
+			ss << "Error while resolving module " << m->GetFileName() << ": " << exc.GetMessage();
+			throw Exception(ss.str());
+		}
 
 		unsigned int outadr = MapVirtualAddress(m->GetBaseAddress());
 

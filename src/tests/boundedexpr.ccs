@@ -9,6 +9,7 @@
 /// "mubeinqui[00]"
 /// "[00 00 00]h[00 00 00]pie[00]o[00 00 00 00 00 00 00]"
 /// "T[33]Th[22 11]This[44 33 00 00]"
+/// "[7F][00 00 00 80]"
 
 
 // First just test various size interpretations:
@@ -94,3 +95,8 @@ short[1] mynumber			// [22 11]
 long [0] mystring			// This
 
 long mycmd(mynumber)		// [44 33 00 00]
+
+// Bounds assertion
+// Unfortunate that we don't have a way to check that expected errors are thrown
+byte !s 127
+long !s "[00 00 00 80 FF FF FF FF]"
